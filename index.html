@@ -404,8 +404,32 @@
     text-overflow: ellipsis;
     text-align: center;
   }
-  .photo-strip .photo-thumb:only-child { width: 104px; }
-  .photo-strip .photo-thumb:only-child img { height: 104px; }
+  .photo-strip .photo-thumb:only-child,
+  .photo-strip .photo-thumb:first-child:nth-last-child(2) { width: 104px; }
+  .photo-strip .photo-thumb:only-child img,
+  .photo-strip .photo-thumb:first-child:nth-last-child(2) img { height: 104px; }
+  .photo-add-btn {
+    flex: 0 0 auto;
+    width: 92px;
+    min-height: 104px;
+    padding: 6px 4px;
+    border: 1px dashed #C9B48F;
+    border-radius: 10px;
+    background: #FAF4E8;
+    color: var(--accent);
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-family: inherit;
+  }
+  .photo-add-btn .cam { font-size: 20px; line-height: 1; }
+  .photo-add-btn:active { background: var(--accent-soft); transform: scale(0.97); }
   /* 사진 전체 화면 */
   .photo-modal {
     display: none;
@@ -704,6 +728,9 @@
   }
   .word-form textarea { resize: vertical; min-height: 56px; line-height: 1.5; }
   .word-form input:focus, .word-form textarea:focus, .word-form select:focus { border-color: var(--gold); }
+  .word-form input[type="file"] { padding: 7px 9px; font-size: 13px; background: #FAF5EB; }
+  .photo-preview-wrap { margin: 2px 0 11px; text-align: center; }
+  .photo-preview { display: block; max-width: 100%; max-height: 240px; margin: 0 auto; border-radius: 9px; border: 1px solid var(--border); background: #FFF; }
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .form-hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; min-height: 15px; line-height: 1.35; }
   .form-error {
@@ -905,6 +932,34 @@
   </div>
 </div>
 
+<div id="photoAddModal" class="modal word-modal" role="dialog" aria-modal="true" aria-labelledby="photoAddTitle">
+  <div class="word-modal-box">
+    <div class="word-modal-head">
+      <h2 id="photoAddTitle" class="serif">사진 추가</h2>
+      <button id="photoAddClose" class="word-modal-close" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="word-form">
+      <div class="field">
+        <label for="photoFile">사진 <span class="req">*</span></label>
+        <input id="photoFile" type="file" accept="image/*" />
+        <div class="form-hint" id="photoFileHint">폰 사진첩에서 고르면 자동으로 줄여서 올립니다. (긴 변 1200px)</div>
+      </div>
+      <div id="photoPreviewWrap" class="photo-preview-wrap" style="display:none;">
+        <img id="photoPreview" class="photo-preview" alt="고른 사진 미리보기">
+      </div>
+      <div class="field">
+        <label for="photoCaption">설명 <span class="opt">(선택)</span></label>
+        <input id="photoCaption" type="text" autocomplete="off" placeholder="예: 실제 장죽" />
+      </div>
+      <div id="photoFormError" class="form-error"></div>
+      <div class="form-actions">
+        <button id="photoCancelBtn" class="btn-ghost" type="button">취소</button>
+        <button id="photoSaveBtn" class="btn-primary" type="button" disabled>올리기</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast">복사되었습니다</div>
 
 <script>
@@ -1046,6 +1101,7 @@ document.querySelectorAll('.nav-tab').forEach(btn => {
 // === TAB 1: VOCAB ===
 // === 모임 공용 단어장 (Google Sheets + Apps Script 웹 앱) ===
 const API_URL = 'https://script.google.com/macros/s/AKfycby4GaG8Es0MoPw5zkFG4OWAfWN8XhTvmBWr3ERpZXGg2g2v0m-7TGPAGno60o4-xaN_5A/exec';
+let SERVER_PHOTOS = [];
 const USER_VOCAB_KEY = 'toji_user_vocab';
 const MIGRATE_KEY = 'toji_shared_v1';
 function loadUserVocab() {
@@ -1101,7 +1157,12 @@ async function apiGet() {
   const res = await fetch(API_URL + '?t=' + Date.now(), { method: 'GET', cache: 'no-store', redirect: 'follow' });
   const data = await res.json();
   if (!data || data.ok !== true) throw new Error((data && data.message) || 'bad_response');
-  return (data.words || []).map(mapServerItem).filter(x => x.id && x.w && x.m);
+  const words = (data.words || []).map(mapServerItem).filter(x => x.id && x.w && x.m);
+  const photos = Array.isArray(data.photos) ? data.photos.filter(p => p && p.url).map(p => ({
+    id: String(p.id || ''), kind: String(p.kind || ''), name: String(p.name || ''),
+    caption: String(p.caption || ''), url: String(p.url || ''), createdAt: p.createdAt || ''
+  })) : [];
+  return { words: words, photos: photos };
 }
 async function apiPost(payload) {
   const res = await fetch(API_URL, {
@@ -1110,14 +1171,21 @@ async function apiPost(payload) {
     body: JSON.stringify(payload),
     redirect: 'follow'
   });
-  const data = await res.json();
-  if (!data || data.ok !== true) throw new Error((data && data.message) || 'bad_response');
+  let data = null;
+  try { data = await res.json(); } catch (parseErr) { data = null; }
+  if (!data || data.ok !== true) {
+    const err = new Error((data && data.message) || 'bad_response');
+    err.serverMessage = (data && data.message) || '';
+    throw err;
+  }
   return data;
 }
 async function fetchSharedWords() {
   setSyncState('loading');
   try {
-    let list = await apiGet();
+    const got = await apiGet();
+    let list = got.words;
+    SERVER_PHOTOS = got.photos;
     let migrated = false;
     try { migrated = !!window.localStorage.getItem(MIGRATE_KEY); } catch (e) {}
     if (!migrated) {
@@ -1139,6 +1207,7 @@ async function fetchSharedWords() {
     currentLimit = 60;
     setSyncState('ok', `모임 추가 ${USER_VOCAB.length}개`);
     if (activeTab === 'vocab') runSearch(searchInput.value, false);
+    else if (activeTab === 'char') runCharSearch(charInput.value);
   } catch (e) {
     setSyncState('error');
     reindex();
@@ -1557,19 +1626,22 @@ document.getElementById('mapPartFilters').addEventListener('click', e => {
 // === PHOTOS ===
 function photoList(kind, name) {
   const bucket = (PHOTOS && PHOTOS[kind]) || {};
-  const list = bucket[name];
-  return Array.isArray(list) ? list : [];
+  const statics = Array.isArray(bucket[name]) ? bucket[name] : [];
+  const server = SERVER_PHOTOS.filter(p => p && p.kind === kind && p.name === name && p.url)
+    .map(p => ({ src: p.url, cap: p.caption || name, id: p.id || '' }));
+  return statics.concat(server);
 }
 function photoStrip(kind, name) {
   const list = photoList(kind, name);
-  if (!list.length) return '';
   const items = list.map(p => {
     const cap = p.cap || name;
     return `<button class="photo-thumb" type="button" data-src="${escapeHtml(p.src)}" data-cap="${escapeHtml(cap)}">` +
       `<img src="${escapeHtml(p.src)}" alt="${escapeHtml(cap)}" loading="lazy" decoding="async">` +
       `<span>${escapeHtml(cap)}</span></button>`;
   }).join('');
-  return `<div class="photo-strip">${items}</div>`;
+  const addBtn = `<button class="photo-add-btn" type="button" data-kind="${escapeHtml(kind)}" data-name="${escapeHtml(name)}" aria-label="${escapeHtml(name)} 사진 추가">` +
+    `<span class="cam">📷</span><span>사진 추가</span></button>`;
+  return `<div class="photo-strip">${items}${addBtn}</div>`;
 }
 const photoModal = document.getElementById('photoModal');
 const photoModalImg = document.getElementById('photoModalImg');
@@ -1593,6 +1665,167 @@ if (photoModal) {
     if (thumb) { openPhoto(thumb.dataset.src, thumb.dataset.cap); }
   });
 }
+
+// === 사진 추가 (모임 공용) ===
+const photoAddModal = document.getElementById('photoAddModal');
+const photoAddTitle = document.getElementById('photoAddTitle');
+const photoFile = document.getElementById('photoFile');
+const photoCaption = document.getElementById('photoCaption');
+const photoPreviewWrap = document.getElementById('photoPreviewWrap');
+const photoPreview = document.getElementById('photoPreview');
+const photoFileHint = document.getElementById('photoFileHint');
+const photoFormError = document.getElementById('photoFormError');
+const photoSaveBtn = document.getElementById('photoSaveBtn');
+const PHOTO_MAX_SIDE = 1200;
+const PHOTO_QUALITY = 0.82;
+const PHOTO_MAX_CLIENT_CHARS = 3800000;
+let photoTargetKind = '';
+let photoTargetName = '';
+let photoDataUrl = '';
+let photoBusy = false;
+
+function showPhotoError(msg) {
+  photoFormError.textContent = msg;
+  photoFormError.classList.add('show');
+}
+function clearPhotoError() {
+  photoFormError.textContent = '';
+  photoFormError.classList.remove('show');
+}
+function resetPhotoForm() {
+  photoDataUrl = '';
+  photoFile.value = '';
+  photoCaption.value = '';
+  photoPreview.removeAttribute('src');
+  photoPreviewWrap.style.display = 'none';
+  photoFileHint.textContent = '폰 사진첩에서 고르면 자동으로 줄여서 올립니다. (긴 변 1200px)';
+  photoSaveBtn.disabled = true;
+  clearPhotoError();
+}
+function openPhotoAdd(kind, name) {
+  photoTargetKind = kind;
+  photoTargetName = name;
+  photoAddTitle.textContent = (kind === 'chars' ? '인물' : '단어') + ' 사진 추가 · ' + name;
+  resetPhotoForm();
+  photoAddModal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closePhotoAdd() {
+  photoAddModal.classList.remove('open');
+  document.body.style.overflow = '';
+  photoDataUrl = '';
+  photoTargetKind = '';
+  photoTargetName = '';
+}
+function setPhotoBusy(on) {
+  photoBusy = on;
+  photoSaveBtn.disabled = on || !photoDataUrl;
+  photoSaveBtn.textContent = on ? '올리는 중…' : '올리기';
+}
+
+function processPhotoFile(file) {
+  if (!file) return;
+  const isImage = (file.type && file.type.indexOf('image/') === 0) || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(file.name || '');
+  if (!isImage) { showPhotoError('이미지 사진 파일만 올릴 수 있습니다.'); return; }
+  if (file.size > 30 * 1024 * 1024) { showPhotoError('사진 파일이 너무 큽니다. 다른 사진을 골라 주세요.'); return; }
+  photoDataUrl = '';
+  photoSaveBtn.disabled = true;
+  photoPreviewWrap.style.display = 'none';
+  photoFileHint.textContent = '사진 준비 중…';
+  const reader = new FileReader();
+  reader.onerror = function() { photoFileHint.textContent = ''; showPhotoError('사진을 읽지 못했습니다. 다른 사진을 골라 주세요.'); };
+  reader.onload = function() {
+    const img = new Image();
+    img.onerror = function() { photoFileHint.textContent = ''; showPhotoError('이 사진은 브라우저에서 열 수 없습니다. (HEIC 등은 다른 형식으로 저장해 주세요)'); };
+    img.onload = function() {
+      try {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) { photoFileHint.textContent = ''; showPhotoError('사진 크기를 읽지 못했습니다.'); return; }
+        const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw; canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+        let q = PHOTO_QUALITY, out = '';
+        for (let tries = 0; tries < 4; tries++) {
+          out = canvas.toDataURL('image/jpeg', q);
+          if (out.length <= PHOTO_MAX_CLIENT_CHARS) break;
+          q -= 0.12;
+        }
+        if (out.indexOf('data:image/jpeg;base64,') !== 0 || out.length > PHOTO_MAX_CLIENT_CHARS) {
+          photoFileHint.textContent = '';
+          showPhotoError('사진을 줄이지 못했습니다. 다른 사진을 골라 주세요.');
+          return;
+        }
+        photoDataUrl = out;
+        photoPreview.src = out;
+        photoPreviewWrap.style.display = 'block';
+        photoFileHint.textContent = `${w}×${h} → ${cw}×${ch} · 약 ${Math.round(out.length * 0.75 / 1024)}KB`;
+        clearPhotoError();
+        photoSaveBtn.disabled = photoBusy;
+      } catch (err) {
+        photoFileHint.textContent = '';
+        showPhotoError('사진을 처리하지 못했습니다. 다른 사진을 골라 주세요.');
+      }
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function submitPhoto() {
+  if (photoBusy) return;
+  clearPhotoError();
+  if (!photoDataUrl) { showPhotoError('사진을 먼저 골라 주세요.'); return; }
+  const kind = photoTargetKind, name = photoTargetName;
+  if (!kind || !name) { closePhotoAdd(); return; }
+  const caption = photoCaption.value.trim().replace(/\s+/g, ' ').slice(0, 120);
+  setPhotoBusy(true);
+  try {
+    const res = await apiPost({ action: 'addPhoto', kind: kind, name: name, caption: caption, dataUrl: photoDataUrl });
+    const ph = res.photo || {};
+    if (ph.url) {
+      SERVER_PHOTOS.push({
+        id: String(ph.id || ('p' + Date.now().toString(36))),
+        kind: String(ph.kind || kind), name: String(ph.name || name),
+        caption: String(ph.caption != null ? ph.caption : caption),
+        url: String(ph.url), createdAt: ph.createdAt || new Date().toISOString()
+      });
+    }
+    closePhotoAdd();
+    if (kind === 'chars') {
+      if (activeTab !== 'char') switchTab('char');
+      runCharSearch(charInput.value);
+    } else {
+      if (activeTab !== 'vocab') switchTab('vocab');
+      runSearch(searchInput.value, false);
+    }
+    showToast('사진을 추가했습니다 (모임 공용)');
+  } catch (e) {
+    const srv = e && e.serverMessage ? e.serverMessage : '';
+    showPhotoError(srv ? ('올리지 못했습니다: ' + srv) : '사진을 올리지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+  } finally {
+    setPhotoBusy(false);
+  }
+}
+
+document.addEventListener('click', function(e) {
+  const btn = e.target.closest ? e.target.closest('.photo-add-btn') : null;
+  if (btn) openPhotoAdd(btn.dataset.kind, btn.dataset.name);
+});
+photoFile.addEventListener('change', function() { clearPhotoError(); processPhotoFile(photoFile.files && photoFile.files[0]); });
+photoAddModal.addEventListener('click', function(e) { if (e.target === photoAddModal) closePhotoAdd(); });
+document.getElementById('photoAddClose').addEventListener('click', closePhotoAdd);
+document.getElementById('photoCancelBtn').addEventListener('click', closePhotoAdd);
+photoSaveBtn.addEventListener('click', submitPhoto);
+photoCaption.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); submitPhoto(); } });
+photoCaption.addEventListener('input', clearPhotoError);
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && photoAddModal.classList.contains('open')) closePhotoAdd();
+});
 
 // === MODAL ===
 const imgModal = document.getElementById('imgModal');
