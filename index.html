@@ -1706,6 +1706,7 @@ function openPhotoAdd(kind, name) {
   photoTargetKind = kind;
   photoTargetName = name;
   photoAddTitle.textContent = (kind === 'chars' ? '인물' : '단어') + ' 사진 추가 · ' + name;
+  photoCaption.placeholder = kind === 'chars' ? '예: 실제 모습 · 상상 삽화' : '예: 실제 장죽';
   resetPhotoForm();
   photoAddModal.classList.add('open');
   document.body.style.overflow = 'hidden';
